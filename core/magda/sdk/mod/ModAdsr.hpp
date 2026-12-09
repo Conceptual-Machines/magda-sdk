@@ -212,4 +212,14 @@ void restartAdsr(AdsrState& state, const AdsrSettings& settings, bool fromZero);
 float advanceAdsr(AdsrState& state, const AdsrSettings& settings, const ModBlock& block,
                   const ModTiming& timing);
 
+/**
+ * @brief How many samples of @p block the stage the next advance runs has left.
+ *
+ * Counts a gate edge the next advance would take as the stage it enters. Negative where nothing
+ * ends on its own: idle, sustain, a pending forced zero, or a synced envelope over a block that
+ * covers no bars. A host splits a block here to keep the corner where one stage meets the next.
+ */
+double adsrSamplesLeftInStage(const AdsrState& state, const AdsrSettings& settings,
+                              const ModBlock& block, const ModTiming& timing);
+
 }  // namespace magda::sdk

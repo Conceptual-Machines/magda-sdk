@@ -339,3 +339,38 @@ TEST_CASE("A mode change retires the gate the old mode left", "[mod][adsr]") {
 
     CHECK(run(state, settings, 10) == approx(1.0f));
 }
+
+TEST_CASE("The samples left in a stage say where its corner is", "[mod][adsr]") {
+    const auto settings = tenTenTen();
+    const auto block = toModBlock(millisecondBlock(), timing());
+    AdsrState state;
+
+    // A ten-millisecond attack at 48 kHz, four blocks in: six blocks of 48 samples left.
+    run(state, settings, 4);
+    REQUIRE(state.stage == AdsrStage::Attack);
+    CHECK(adsrSamplesLeftInStage(state, settings, block, timing()) ==
+          Catch::Approx(288.0).margin(1e-6));
+
+    // The sustain runs until the gate shuts, so it has no end of its own.
+    run(state, settings, 20);
+    REQUIRE(state.stage == AdsrStage::Sustain);
+    CHECK(adsrSamplesLeftInStage(state, settings, block, timing()) < 0.0);
+
+    // A shut gate is read as the release the next advance enters.
+    state.gated = true;
+    CHECK(adsrSamplesLeftInStage(state, settings, block, timing()) ==
+          Catch::Approx(480.0).margin(1e-6));
+
+    SECTION("a synced stage counts the bars the block covers") {
+        auto synced = settings;
+        synced.tempoSync = true;
+        synced.rateType = static_cast<int>(ModRateType::Quarter);
+
+        AdsrState fresh;
+        restartAdsr(fresh, synced, true);
+
+        // A quarter note at 120 is half a second, whatever the block's length.
+        CHECK(adsrSamplesLeftInStage(fresh, synced, block, timing()) ==
+              Catch::Approx(24000.0).margin(1e-3));
+    }
+}
