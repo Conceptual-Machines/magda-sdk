@@ -355,4 +355,52 @@ float advanceAdsr(AdsrState& state, const AdsrSettings& settings, const ModBlock
     return state.value;
 }
 
+double adsrSamplesLeftInStage(const AdsrState& state, const AdsrSettings& settings,
+                              const ModBlock& block, const ModTiming& timing) {
+    if (state.forceZero || block.numSamples <= 0)
+        return -1.0;
+
+    const auto lengths = stageLengthsFor(settings, timing);
+    const bool gateOpen = gateOpenFor(state, settings, block);
+
+    auto stage = state.stage;
+    // In the stage's own unit; a unit the next advance converts is read through the phase.
+    double elapsed = runsInBars(settings) == state.stageInBars ? state.timeInStage : -1.0;
+
+    if (state.started && gateOpen && !state.lastGate) {
+        stage = AdsrStage::Attack;
+        elapsed = 0.0;
+    } else if (state.started && !gateOpen && state.lastGate && stage != AdsrStage::Idle) {
+        stage = AdsrStage::Release;
+        elapsed = 0.0;
+    }
+
+    double length = 0.0;
+    switch (stage) {
+        case AdsrStage::Attack:
+            length = lengths.attack;
+            break;
+        case AdsrStage::Decay:
+            length = lengths.decay;
+            break;
+        case AdsrStage::Release:
+            length = lengths.release;
+            break;
+        case AdsrStage::Idle:
+        case AdsrStage::Sustain:
+            return -1.0;
+    }
+
+    if (elapsed < 0.0)
+        elapsed = static_cast<double>(state.stagePhase) * length;
+
+    const double left = std::max(length - elapsed, 0.0);
+    if (!runsInBars(settings))
+        return left * timing.sampleRate;
+
+    if (block.barsElapsed <= 0.0)
+        return -1.0;
+    return left * static_cast<double>(block.numSamples) / block.barsElapsed;
+}
+
 }  // namespace magda::sdk
