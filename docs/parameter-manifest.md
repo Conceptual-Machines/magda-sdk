@@ -66,7 +66,7 @@ in [0, 1], clamped.
 | `linear` | `anchor?` | `min + n * (max - min)` |
 | `logarithmic` | `anchor?` | `min * (max / min)^n`; linear when `min <= 0` |
 | `exponential` | `exponent` | `min + (max - min) * n^exponent` |
-| `discrete` | `choices`, `radio?` | the position of the choice in `choices`, 0 when empty |
+| `discrete` | `choices`, `radio?`, `stack?` | the position of the choice in `choices`, 0 when empty |
 | `boolean` | | 1 when `n >= 0.5`, else 0 |
 | `faderDb` | `unityPosition`, `unityDb` | `min` at 0, `unityDb` at `unityPosition`, `max` at 1, linear between |
 
@@ -77,7 +77,8 @@ in [0, 1], clamped.
 - A `choices` entry is `{id, label, value}`: `id` is non-empty and unique within the parameter,
   `label` is shown, `value` is what the choice stands for in the underlying plugin (a Faust menu
   value), a number. Choice order is the parameter's order and its real values.
-  `radio` asks for buttons rather than a dropdown, and the UI may ignore it.
+  `radio` asks for buttons rather than a dropdown, and the UI may ignore it. `stack` asks for
+  those buttons as a column even when a row would fit.
 - Descriptor fields a kind does not take (an exponent on a linear parameter, choices on a
   boolean) are not written.
 
