@@ -120,6 +120,9 @@ struct ParameterDescriptor {
     /// Discrete: a request to show the choices as a row of buttons.
     bool radioChoices = false;
 
+    /// Discrete, with radioChoices: the buttons as a column even when a row would fit.
+    bool stackChoices = false;
+
     /// Automation axis labels; empty strides through the choices.
     std::vector<ParameterLabelTick> labelTicks;
 

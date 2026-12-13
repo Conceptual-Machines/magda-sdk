@@ -55,6 +55,7 @@ DeviceManifest sample() {
     mode.choices = choicesFromLabels({"Poly", "Mono", "Legato"});
     mode.choices[2].value = 7.5f;
     mode.radioChoices = true;
+    mode.stackChoices = true;
     mode.modulatable = false;
     mode.maxValue = 2.0f;
 

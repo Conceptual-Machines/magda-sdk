@@ -224,6 +224,8 @@ class Writer {
             out += "]";
             if (p.radioChoices)
                 out += ",\"radio\":true";
+            if (p.stackChoices)
+                out += ",\"stack\":true";
         }
         out += "}";
     }
@@ -498,6 +500,7 @@ class Reader {
         if (p.scale == ParameterScale::Discrete) {
             keys.push_back("choices");
             keys.push_back("radio");
+            keys.push_back("stack");
         }
         for (const auto& [name, member] : scale->object) {
             (void)member;
@@ -509,7 +512,8 @@ class Reader {
             !optionalNumber(*scale, "exponent", p.exponent) ||
             !optionalNumber(*scale, "unityPosition", p.unityPosition) ||
             !optionalNumber(*scale, "unityDb", p.unityDb) ||
-            !optionalBool(*scale, "radio", p.radioChoices))
+            !optionalBool(*scale, "radio", p.radioChoices) ||
+            !optionalBool(*scale, "stack", p.stackChoices))
             return false;
 
         if (usesAnchor(p.scale) && scale->member("anchor") != nullptr &&
