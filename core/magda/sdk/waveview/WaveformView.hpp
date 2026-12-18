@@ -148,6 +148,9 @@ class WaveformView {
     WaveformResponse pointerUp(const WaveformPointer& pointer);
     /// Zooms by @p factor keeping the time under @p anchorX in place.
     WaveformResponse zoomBy(double factor, float anchorX);
+    /// Zooms and scrolls so @p startSeconds to @p endSeconds fill the width, within the zoom's
+    /// limits, centred where a limit leaves room over.
+    WaveformResponse showRange(double startSeconds, double endSeconds);
 
     WaveformCursor cursor(const WaveformPointer& pointer) const;
 

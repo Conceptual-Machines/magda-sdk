@@ -376,6 +376,20 @@ WaveformResponse WaveformView::zoomBy(double factor, float anchorX) {
     return response;
 }
 
+WaveformResponse WaveformView::showRange(double startSeconds, double endSeconds) {
+    WaveformResponse response;
+    const double start = limit(0.0, lengthSeconds_, startSeconds);
+    const double end = limit(0.0, lengthSeconds_, endSeconds);
+    if (!hasSource() || width_ <= 0 || end <= start)
+        return response;
+    pixelsPerSecond_ = limit(minPixelsPerSecond(), kMaxPixelsPerSecond,
+                             static_cast<double>(width_) / (end - start));
+    scrollSeconds_ = (start + end) / 2.0 - static_cast<double>(width_) / pixelsPerSecond_ / 2.0;
+    clampScroll();
+    response.repaint = true;
+    return response;
+}
+
 WaveformCursor WaveformView::cursor(const WaveformPointer& pointer) const {
     if (drag_ == Drag::Zoom)
         return zoomDirection_ > 0   ? WaveformCursor::ZoomIn
