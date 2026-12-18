@@ -246,3 +246,26 @@ TEST_CASE("Hidden start and end markers neither draw nor take a press", "[wavevi
     f.view.pointerDrag(at(60.0f));
     CHECK(f.view.markers().loopStart == Approx(0.3));
 }
+
+TEST_CASE("showRange fits a region to the width, within the zoom's limits", "[waveview]") {
+    Fixture f;
+
+    f.view.showRange(0.25, 0.5);
+    CHECK(f.view.pixelsPerSecond() == Approx(800.0));
+    CHECK(f.view.scrollSeconds() == Approx(0.25));
+    CHECK(f.view.pixelToSeconds(199.999f) == Approx(0.5).margin(1e-4));
+
+    // Narrower than the deepest zoom: centred.
+    f.view.showRange(0.5, 0.5001);
+    CHECK(f.view.pixelsPerSecond() == Approx(WaveformView::kMaxPixelsPerSecond));
+    CHECK(f.view.scrollSeconds() == Approx(0.50005 - 0.02));
+
+    // Past the source: the whole of it, from home.
+    f.view.showRange(-1.0, 3.0);
+    CHECK(f.view.pixelsPerSecond() == Approx(200.0));
+    CHECK(f.view.scrollSeconds() == Approx(0.0));
+
+    // An empty region changes nothing.
+    CHECK_FALSE(f.view.showRange(0.6, 0.6).repaint);
+    CHECK(f.view.pixelsPerSecond() == Approx(200.0));
+}
