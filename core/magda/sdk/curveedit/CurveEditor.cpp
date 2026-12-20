@@ -21,7 +21,6 @@ constexpr int kPencilSpacing = 10;
 constexpr int kLoopStrip = 12;
 constexpr int kLoopHitTolerance = 6;
 constexpr float kLoopMinGap = 0.02f;
-constexpr double kEdgePinEpsilon = 0.001;
 constexpr double kStampEpsilon = 1e-6;
 constexpr double kShaperEpsilon = 1e-6;
 /// A Linear bend may push its control this far past the endpoints' range.
@@ -454,13 +453,14 @@ void CurveEditor::constrain(std::uint32_t id, double& x, double& y) const {
     x = std::clamp(x, 0.0, 1.0);
     y = std::clamp(y, 0.0, 1.0);
 
-    // The cycle's ends stay put; an edge point is one sitting at 0 or 1 now.
+    // The cycle's ends stay put. Only the first and last points are ends: another point dragged
+    // onto 0 or 1 still comes back off it (magda-core#3758).
     bool edge = false;
-    if (const auto* p = find(id)) {
-        if (std::abs(p->x) < kEdgePinEpsilon) {
+    if (!points_.empty()) {
+        if (points_.front().id == id) {
             x = 0.0;
             edge = true;
-        } else if (std::abs(p->x - 1.0) < kEdgePinEpsilon) {
+        } else if (points_.back().id == id) {
             x = 1.0;
             edge = true;
         }
