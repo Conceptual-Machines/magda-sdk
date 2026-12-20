@@ -170,6 +170,24 @@ TEST_CASE("Edge points stay pinned and interior points snap to the grid", "[curv
     CHECK(editor.points()[1].value == 1.0f);
 }
 
+TEST_CASE("A point dragged onto an end of the cycle can be dragged back off it", "[curveedit]") {
+    auto editor = triangle();
+    drag(editor, at(100, 16), at(4, 30));
+    REQUIRE(editor.points()[1].phase == 0.0f);
+
+    drag(editor, at(16, 30), at(58, 60));
+    CHECK(editor.points().front().phase == 0.0f);
+    CHECK(editor.points().front().value == 0.0f);
+    CHECK(editor.points()[1].phase == Approx(0.25f));
+    CHECK(editor.points()[1].value == Approx(0.5f));
+
+    drag(editor, at(58, 60), at(196, 60));
+    REQUIRE(editor.points()[1].phase == 1.0f);
+    drag(editor, at(184, 60), at(142, 60));
+    CHECK(editor.points()[1].phase == Approx(0.75f));
+    CHECK(editor.points().back().phase == 1.0f);
+}
+
 TEST_CASE("Shift-click extends the selection and the drag moves it together", "[curveedit]") {
     auto editor = editorWith({point(0, 0), point(0.25f, 0.5f), point(0.5f, 1), point(1, 0)});
     click(editor, at(58, 60));
