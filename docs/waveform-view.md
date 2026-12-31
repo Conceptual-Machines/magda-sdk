@@ -22,7 +22,7 @@ one channel of samples exactly; `PeakDataWaveformSource` reads stored peaks (doc
 | `overRuler(p)` | Whether a pointer is over the ruler, for a host that puts a menu there. |
 | `secondsToPixel`, `pixelToSeconds` | Pane mapping. A time draws no further right than the last column, so an end marker stays visible; a pixel reads back inside the source. |
 
-Zoom is pixels per second, from the fit to `kMaxPixelsPerSecond` (5000).
+Zoom is pixels per second, from the fit to `kMaxPixelsPerSample` (8) times the sample rate.
 
 ## Gestures
 
@@ -32,8 +32,8 @@ Zoom is pixels per second, from the fit to `kMaxPixelsPerSecond` (5000).
 | Cmd-drag | Zooms about the press: up zooms in, on a log scale whose step grows with the zoom and eases off past 80 pixels. |
 | `zoomBy(factor, x)` | Wheel zoom about `x`. |
 | `showRange(start, end)` | Fits a region to the width, for a host that opens on part of the source. Past a zoom limit the region is centred. |
-| Drag a marker (5 px) | Moves it; the end marker wins over the start, the start over the loop markers. With `setLoopMarkersFirst(true)` the loop end and start win over both. |
-| Drag the loop bar (top 8 px) | Moves the loop region whole, kept inside the source. |
+| Drag a marker (5 px) | Moves it in whole samples; the end marker wins over the start, the start over the loop markers. With `setLoopMarkersFirst(true)` the loop end and start win over both. |
+| Drag the loop bar (top 8 px) | Moves the loop region whole, by whole samples, kept inside the source. |
 | Shift-click | Places the loop start. |
 | Drag on the ruler | Zooms as Cmd-drag does. |
 | Drag the scroll bar's thumb | Scrolls. A press on the track centres the thumb there first. |

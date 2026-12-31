@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <variant>
 #include <vector>
 
@@ -69,7 +70,50 @@ TEST_CASE("Wheel zoom keeps the time under the cursor and stops at the fit", "[w
     CHECK(f.view.pixelsPerSecond() == 200.0);
     CHECK(f.view.scrollSeconds() == 0.0);
     f.view.zoomBy(1000.0, 0.0f);
-    CHECK(f.view.pixelsPerSecond() == WaveformView::kMaxPixelsPerSecond);
+    CHECK(f.view.pixelsPerSecond() == 1000.0 * WaveformView::kMaxPixelsPerSample);
+}
+
+TEST_CASE("At the deepest zoom a marker lands on each sample and no column is empty",
+          "[waveview]") {
+    Fixture f;
+    f.view.zoomBy(1e6, 0.0f);
+    f.view.pointerDown(at(0.0f));
+    for (int x = 0; x < 200; ++x) {
+        f.view.pointerDrag(at(static_cast<float>(x)));
+        const double sample = f.view.markers().start * 1000.0;
+        CHECK(sample == Approx(std::round(x / WaveformView::kMaxPixelsPerSample)).margin(1e-9));
+    }
+    f.view.pointerUp(at(199.0f));
+
+    // Every sample of a constant source is as loud, so no column may fall back to the middle.
+    const std::vector<float> flat(1000, 1.0f);
+    const BufferWaveformSource source(flat.data(), 1000);
+    f.view.setSource(&source, 1.0);
+    f.view.zoomBy(1e6, 0.0f);
+    magda::sdk::display::DisplayList list;
+    f.view.render(list);
+    const magda::sdk::display::FillPath* wave = nullptr;
+    for (const auto& command : list.commands())
+        if (const auto* path = std::get_if<magda::sdk::display::FillPath>(&command))
+            wave = path;
+    REQUIRE(wave != nullptr);
+    int atMiddle = 0;
+    for (const auto& element : wave->path.elements())
+        if (element.verb == magda::sdk::display::Path::Verb::Line)
+            atMiddle += element.points[1] == 40.0f ? 1 : 0;
+    CHECK(atMiddle == 0);
+}
+
+TEST_CASE("Dragging the loop bar moves both ends by the same whole samples", "[waveview]") {
+    Fixture f;
+    f.view.zoomBy(1e6, 60.0f);  // 0.3 s stays under pixel 60, inside the loop.
+    f.view.pointerDown(at(60.0f, 2.0f));
+    for (int x = 60; x < 120; ++x) {
+        f.view.pointerDrag(at(static_cast<float>(x), 2.0f));
+        const double moved = (f.view.markers().loopStart - 0.25) * 1000.0;
+        CHECK(moved == Approx(std::round((x - 60) / 8.0)).margin(1e-9));
+        CHECK((f.view.markers().loopEnd - f.view.markers().loopStart) == Approx(0.25));
+    }
 }
 
 TEST_CASE("Alt-drag scrolls within the source", "[waveview]") {
@@ -230,9 +274,9 @@ TEST_CASE("Hidden start and end markers neither draw nor take a press", "[wavevi
         if (fill == nullptr)
             continue;
         const auto* colour = std::get_if<magda::sdk::display::Colour>(&fill->paint);
-        CHECK_FALSE((colour != nullptr &&
-                     (colour->role == magda::sdk::display::ColourRole::MarkerStart ||
-                      colour->role == magda::sdk::display::ColourRole::MarkerEnd)));
+        CHECK_FALSE(
+            (colour != nullptr && (colour->role == magda::sdk::display::ColourRole::MarkerStart ||
+                                   colour->role == magda::sdk::display::ColourRole::MarkerEnd)));
     }
 
     // At the start marker's pixel, a press finds nothing to move.
@@ -257,8 +301,8 @@ TEST_CASE("showRange fits a region to the width, within the zoom's limits", "[wa
 
     // Narrower than the deepest zoom: centred.
     f.view.showRange(0.5, 0.5001);
-    CHECK(f.view.pixelsPerSecond() == Approx(WaveformView::kMaxPixelsPerSecond));
-    CHECK(f.view.scrollSeconds() == Approx(0.50005 - 0.02));
+    CHECK(f.view.pixelsPerSecond() == Approx(f.view.maxPixelsPerSecond()));
+    CHECK(f.view.scrollSeconds() == Approx(0.50005 - 0.0125));
 
     // Past the source: the whole of it, from home.
     f.view.showRange(-1.0, 3.0);
