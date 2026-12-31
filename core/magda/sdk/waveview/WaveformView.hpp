@@ -94,11 +94,12 @@ struct WaveformResponse {
 /**
  * @brief The state and gestures of a zoomable waveform pane, in pane pixels, origin top left.
  *
- * Zoom is pixels per second of source; the narrowest zoom fits the whole source.
+ * Zoom is pixels per second of source; the narrowest zoom fits the whole source, the deepest
+ * spreads a sample over kMaxPixelsPerSample. A gesture leaves its marker on a whole sample.
  */
 class WaveformView {
   public:
-    static constexpr double kMaxPixelsPerSecond = 5000.0;
+    static constexpr double kMaxPixelsPerSample = 8.0;
     static constexpr int kRulerHeight = 18;
     static constexpr int kScrollBarHeight = 10;
 
@@ -142,6 +143,10 @@ class WaveformView {
     double scrollSeconds() const {
         return scrollSeconds_;
     }
+    /// The deepest zoom of the current source.
+    double maxPixelsPerSecond() const {
+        return kMaxPixelsPerSample * samplesPerSecond();
+    }
 
     WaveformResponse pointerDown(const WaveformPointer& pointer);
     WaveformResponse pointerDrag(const WaveformPointer& pointer);
@@ -179,6 +184,8 @@ class WaveformView {
     Drag hitTest(int x, int y) const;
     Drag scrollBarHitTest(int x) const;
     double minPixelsPerSecond() const;
+    double samplesPerSecond() const;
+    double toWholeSample(double seconds) const;
     void clampScroll();
     void setMarker(Drag drag, double seconds);
     void dragThumb(Drag drag, int x);

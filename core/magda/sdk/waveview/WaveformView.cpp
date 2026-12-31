@@ -107,6 +107,15 @@ double WaveformView::minPixelsPerSecond() const {
     return static_cast<double>(width_) / lengthSeconds_;
 }
 
+double WaveformView::samplesPerSecond() const {
+    return hasSource() ? static_cast<double>(source_->numSamples()) / lengthSeconds_ : 0.0;
+}
+
+double WaveformView::toWholeSample(double seconds) const {
+    const double rate = samplesPerSecond();
+    return rate > 0.0 ? std::round(seconds * rate) / rate : seconds;
+}
+
 int WaveformView::waveTop() const {
     return chrome_.ruler ? std::min(kRulerHeight, height_) : 0;
 }
@@ -147,7 +156,7 @@ void WaveformView::dragThumb(Drag drag, int x) {
     const double delta = static_cast<double>(x - downX_) * lengthSeconds_ / width_;
     const double start = dragStartScroll_;
     const double end = start + static_cast<double>(width_) / dragStartPixelsPerSecond_;
-    const double narrowest = static_cast<double>(width_) / kMaxPixelsPerSecond;
+    const double narrowest = static_cast<double>(width_) / maxPixelsPerSecond();
     switch (drag) {
         case Drag::Thumb:
             scrollSeconds_ = start + delta;
@@ -163,7 +172,7 @@ void WaveformView::dragThumb(Drag drag, int x) {
         default:
             return;
     }
-    pixelsPerSecond_ = limit(minPixelsPerSecond(), kMaxPixelsPerSecond, pixelsPerSecond_);
+    pixelsPerSecond_ = limit(minPixelsPerSecond(), maxPixelsPerSecond(), pixelsPerSecond_);
     clampScroll();
 }
 
@@ -287,7 +296,7 @@ WaveformResponse WaveformView::pointerDown(const WaveformPointer& pointer) {
     if (drag_ == Drag::None)
         return response;
 
-    setMarker(drag_, pixelToSeconds(static_cast<float>(x)));
+    setMarker(drag_, toWholeSample(pixelToSeconds(static_cast<float>(x))));
     response.markersChanged = true;
     response.repaint = true;
     return response;
@@ -312,7 +321,7 @@ WaveformResponse WaveformView::pointerDrag(const WaveformPointer& pointer) {
             zoomDirection_ = deltaY > 0 ? 1 : (deltaY < 0 ? -1 : 0);
             // Log-scale zoom whose sensitivity grows with the zoom and eases off on long drags.
             const double minPps = minPixelsPerSecond();
-            const double range = std::log(kMaxPixelsPerSecond) - std::log(minPps);
+            const double range = std::log(maxPixelsPerSecond()) - std::log(minPps);
             const double position =
                 (std::log(dragStartPixelsPerSecond_) - std::log(minPps)) / range;
             double sensitivity = 20.0 + position * 10.0;
@@ -320,7 +329,7 @@ WaveformResponse WaveformView::pointerDrag(const WaveformPointer& pointer) {
             if (distance > 80.0)
                 sensitivity /= 1.0 + (distance - 80.0) / 150.0;
             pixelsPerSecond_ =
-                limit(minPps, kMaxPixelsPerSecond,
+                limit(minPps, maxPixelsPerSecond(),
                       dragStartPixelsPerSecond_ * std::pow(2.0, deltaY / sensitivity));
             scrollSeconds_ =
                 zoomAnchorSeconds_ - static_cast<double>(zoomAnchorX_) / pixelsPerSecond_;
@@ -336,8 +345,8 @@ WaveformResponse WaveformView::pointerDrag(const WaveformPointer& pointer) {
 
         case Drag::LoopRegion: {
             const double length = loopDragEnd_ - loopDragStart_;
-            double start =
-                std::max(0.0, loopDragStart_ + static_cast<double>(x - downX_) / pixelsPerSecond_);
+            const double moved = toWholeSample(static_cast<double>(x - downX_) / pixelsPerSecond_);
+            double start = std::max(0.0, loopDragStart_ + moved);
             if (start + length > lengthSeconds_)
                 start = lengthSeconds_ - length;
             markers_.loopStart = start;
@@ -347,7 +356,7 @@ WaveformResponse WaveformView::pointerDrag(const WaveformPointer& pointer) {
         }
 
         default:
-            setMarker(drag_, pixelToSeconds(static_cast<float>(x)));
+            setMarker(drag_, toWholeSample(pixelToSeconds(static_cast<float>(x))));
             response.markersChanged = true;
             break;
     }
@@ -369,7 +378,7 @@ WaveformResponse WaveformView::zoomBy(double factor, float anchorX) {
         return response;
     const int x = toPixel(anchorX);
     const double anchor = pixelToSeconds(static_cast<float>(x));
-    pixelsPerSecond_ = limit(minPixelsPerSecond(), kMaxPixelsPerSecond, pixelsPerSecond_ * factor);
+    pixelsPerSecond_ = limit(minPixelsPerSecond(), maxPixelsPerSecond(), pixelsPerSecond_ * factor);
     scrollSeconds_ = anchor - static_cast<double>(x) / pixelsPerSecond_;
     clampScroll();
     response.repaint = true;
@@ -382,7 +391,7 @@ WaveformResponse WaveformView::showRange(double startSeconds, double endSeconds)
     const double end = limit(0.0, lengthSeconds_, endSeconds);
     if (!hasSource() || width_ <= 0 || end <= start)
         return response;
-    pixelsPerSecond_ = limit(minPixelsPerSecond(), kMaxPixelsPerSecond,
+    pixelsPerSecond_ = limit(minPixelsPerSecond(), maxPixelsPerSecond(),
                              static_cast<double>(width_) / (end - start));
     scrollSeconds_ = (start + end) / 2.0 - static_cast<double>(width_) / pixelsPerSecond_ / 2.0;
     clampScroll();
@@ -441,19 +450,19 @@ void WaveformView::render(display::DisplayList& out) const {
     const int waveHeight = waveBottom() - waveTopPixel - 2 * kWaveInset;
     if (waveHeight > 0 && pixelsPerSecond_ > 0.0) {
         const auto numSamples = source_->numSamples();
-        const double samplesPerSecond = static_cast<double>(numSamples) / lengthSeconds_;
+        const double rate = samplesPerSecond();
         const float half = static_cast<float>(waveHeight) * 0.5f;
         const auto top = static_cast<float>(waveTopPixel + kWaveInset);
 
         std::vector<float> peaks(static_cast<std::size_t>(width_));
         for (int x = 0; x < width_; ++x) {
             const double t = scrollSeconds_ + static_cast<double>(x) / pixelsPerSecond_;
-            const auto first = std::clamp<std::int64_t>(
-                static_cast<std::int64_t>(static_cast<int>(t * samplesPerSecond)), 0, numSamples);
-            const auto last =
-                std::clamp<std::int64_t>(static_cast<std::int64_t>(static_cast<int>(
-                                             (t + 1.0 / pixelsPerSecond_) * samplesPerSecond)),
-                                         0, numSamples);
+            const auto first =
+                std::clamp<std::int64_t>(static_cast<std::int64_t>(t * rate), 0, numSamples);
+            // At least one sample: past one pixel per sample a column's range can be empty.
+            const auto last = std::clamp<std::int64_t>(
+                static_cast<std::int64_t>((t + 1.0 / pixelsPerSecond_) * rate),
+                std::min(first + 1, numSamples), numSamples);
             peaks[static_cast<std::size_t>(x)] = source_->absolutePeak(first, last) * gain_;
         }
 
@@ -472,13 +481,12 @@ void WaveformView::render(display::DisplayList& out) const {
     }
 
     const auto line = [&](double seconds, const Colour& colour) {
-        out.fillRect({static_cast<float>(static_cast<int>(secondsToPixel(seconds))), bandTop, 1.0f,
-                      bandHeight},
-                     colour);
+        out.fillRect({std::trunc(secondsToPixel(seconds)), bandTop, 1.0f, bandHeight}, colour);
     };
 
     if (markers_.loop) {
-        const float startX = secondsToPixel(markers_.loopStart);
+        // Near the pane: a deep zoom puts the start too far left for a float's precision.
+        const float startX = std::max(secondsToPixel(markers_.loopStart), -w);
         const float endX = secondsToPixel(markers_.loopEnd);
         if (endX > startX) {
             out.fillRect({startX, bandTop, endX - startX, bandHeight},
@@ -513,8 +521,7 @@ void WaveformView::renderRuler(display::DisplayList& out) const {
     out.fillRect({0.0f, bottom - 1.0f, w, 1.0f}, Colour::of(ColourRole::Border));
 
     const bool samples = chrome_.units == WaveformUnits::Samples;
-    const double unitsPerSecond =
-        samples ? static_cast<double>(source_->numSamples()) / lengthSeconds_ : 1.0;
+    const double unitsPerSecond = samples ? samplesPerSecond() : 1.0;
     const double pixelsPerUnit = pixelsPerSecond_ / unitsPerSecond;
     const auto [step, divisions] = rulerStep(kRulerSpacing / pixelsPerUnit, samples);
     const double minor = step / divisions;
