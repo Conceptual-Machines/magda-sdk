@@ -38,4 +38,25 @@ inline float peakMagnitude(const float* samples, int numSamples) noexcept {
     return peak;
 }
 
+/** @brief Sum of the squared samples in a block, in the lanes peakMagnitude() uses. */
+inline float sumOfSquares(const float* samples, int numSamples) noexcept {
+    if (samples == nullptr || numSamples <= 0)
+        return 0.0f;
+
+    constexpr int kLanes = 8;
+    std::array<float, kLanes> lanes{};
+    const int vectorEnd = numSamples - numSamples % kLanes;
+
+    for (int i = 0; i < vectorEnd; i += kLanes)
+        for (int lane = 0; lane < kLanes; ++lane)
+            lanes[static_cast<std::size_t>(lane)] += samples[i + lane] * samples[i + lane];
+
+    float sum = 0.0f;
+    for (const float laneSum : lanes)
+        sum += laneSum;
+    for (int i = vectorEnd; i < numSamples; ++i)
+        sum += samples[i] * samples[i];
+    return sum;
+}
+
 }  // namespace magda::sdk

@@ -24,12 +24,16 @@ struct MeterScale {
     float positionToDb(float position) const;
 };
 
-/// Coefficients are per 60 Hz frame and rescaled to the elapsed time.
+/// The level rises at once and falls at a fixed rate in dB.
 struct MeterBallistics {
     static constexpr float kNominalFrameMs = 1000.0f / 60.0f;
 
-    float attackAt60Hz = 0.9f;
-    float releaseAt60Hz = 0.05f;
+    /// 20 dB in 1.7 s, as a PPM falls.
+    float fallDbPerSecond = 20.0f / 1.7f;
+    /// Time constant of the RMS level, both ways: 99% of a step in 300 ms, as a VU meter moves.
+    float rmsTimeConstantMs = 65.0f;
+    /// An empty reading leaves the RMS alone this long: blocks longer than a frame leave gaps.
+    float rmsGapMs = 100.0f;
     float peakHoldMs = 1500.0f;
     float peakDecayDbPerMs = 0.8f / kNominalFrameMs;
     /// A displayed gain below this snaps to silence.
@@ -41,6 +45,8 @@ struct MeterBallistics {
 
     /// Moves @p displayGain toward @p targetGain. @return true when it moved visibly.
     bool follow(float& displayGain, float targetGain, float elapsedMs) const;
+    /// The same for the RMS level.
+    bool followRms(float& displayRms, float targetRms, float elapsedMs) const;
 };
 
 /**
@@ -56,6 +62,8 @@ class MeterModel {
     struct Channel {
         float targetGain = 0.0f;
         float displayGain = 0.0f;
+        float targetRms = 0.0f;
+        float displayRms = 0.0f;
         float peakDb = 0.0f;
         float holdMs = 0.0f;
         bool clipped = false;
@@ -66,6 +74,7 @@ class MeterModel {
 
     /// One gain per channel; a missing channel reads as the first. Raises the peaks at once.
     void setTargets(std::span<const float> gains);
+    /// Peak and RMS.
     void setTargets(const engine::LevelTap::Levels& levels);
 
     /// @return true when anything a painter draws moved.
@@ -80,6 +89,10 @@ class MeterModel {
 
     int numChannels() const {
         return numChannels_;
+    }
+    /// False until a reading carried RMS.
+    bool hasRms() const {
+        return hasRms_;
     }
     const Channel& channel(int index) const {
         return channels_[static_cast<std::size_t>(index)];
@@ -97,6 +110,9 @@ class MeterModel {
 
   private:
     int numChannels_;
+    bool hasRms_ = false;
+    bool emptyReading_ = false;
+    float emptyMs_ = 0.0f;
     MeterBallistics ballistics_;
     MeterScale scale_;
     std::array<Channel, kMaxChannels> channels_{};

@@ -3,9 +3,14 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
+#include <cstdint>
+#include <memory>
 
+#include "magda/sdk/audio/BlockPeak.hpp"
 #include "magda/sdk/audio/BufferView.hpp"
+#include "magda/sdk/dsp/Oversampler.hpp"
 
 /**
  * @file LevelTap.hpp
@@ -25,7 +30,7 @@
 namespace magda::engine {
 
 /**
- * @brief Peak level per channel, published without a lock.
+ * @brief Peak and RMS level per channel, and optionally true peak, published without a lock.
  *
  * Stereo, because the plan carries no channel layouts and every audio port in
  * it is the context's channel count, which is two. A tap fed a wider block
@@ -38,11 +43,20 @@ class LevelTap {
 
     struct Levels {
         std::array<float, kNumChannels> peak{};
+        /// Over every sample since the last read; 0 when none arrived.
+        std::array<float, kNumChannels> rms{};
+        /// 4x oversampled, never below peak. 0 unless the tap measures it.
+        std::array<float, kNumChannels> truePeak{};
 
         float loudest() const {
             return std::max(peak[0], peak[1]);
         }
     };
+
+    /// Measure true peak too. Allocates, so call it before the first write.
+    void measureTruePeak() {
+        truePeakMeter_ = std::make_unique<TruePeakMeter>();
+    }
 
     /**
      * @brief Take the levels and start again. Off the audio thread.
@@ -69,9 +83,13 @@ class LevelTap {
      */
     Levels read() {
         Levels levels;
-        for (auto channel = 0; channel < kNumChannels; ++channel)
-            levels.peak[static_cast<std::size_t>(channel)] =
-                peaks_[static_cast<std::size_t>(channel)].exchange(0.0f, std::memory_order_acq_rel);
+        for (std::size_t channel = 0; channel < kNumChannels; ++channel) {
+            levels.peak[channel] = peaks_[channel].exchange(0.0f, std::memory_order_acq_rel);
+            levels.truePeak[channel] =
+                truePeaks_[channel].exchange(0.0f, std::memory_order_acq_rel);
+            levels.rms[channel] =
+                Energy::unpack(energies_[channel].exchange(0, std::memory_order_acq_rel)).rms();
+        }
         return levels;
     }
 
@@ -90,10 +108,13 @@ class LevelTap {
 
         for (auto channel = 0; channel < channels; ++channel) {
             const auto* samples = block.channel(channel);
-            auto peak = 0.0f;
-            for (auto i = 0; i < numSamples; ++i)
-                peak = std::max(peak, std::abs(samples[i]));
-            accumulate(channel, peak);
+            const auto peak = sdk::peakMagnitude(samples, numSamples);
+            const auto squares = sdk::sumOfSquares(samples, numSamples);
+            const auto truePeak =
+                truePeakMeter_ != nullptr
+                    ? std::max(peak, truePeakMeter_->process(channel, samples, numSamples))
+                    : 0.0f;
+            accumulate(channel, peak, truePeak, squares, numSamples);
 
             // A mono block on a stereo tap reads as the same level on both,
             // which is what it sounds like. The block's own peak rather than
@@ -103,7 +124,7 @@ class LevelTap {
             // a mono block today, which is the argument for getting the path
             // right while nothing depends on it.
             if (channels == 1)
-                accumulate(1, peak);
+                accumulate(1, peak, truePeak, squares, numSamples);
         }
     }
 
@@ -111,16 +132,72 @@ class LevelTap {
     /// a device that was removed should fall to silence rather than hold its
     /// last peak until something reads it.
     void clear() {
-        for (auto& peak : peaks_)
-            peak.store(0.0f, std::memory_order_release);
+        read();
     }
 
   private:
+    /// A sum of squares and its sample count, in one word so that a read takes both.
+    struct Energy {
+        float squares = 0.0f;
+        std::uint32_t frames = 0;
+
+        static Energy unpack(std::uint64_t word) {
+            return {std::bit_cast<float>(static_cast<std::uint32_t>(word >> 32)),
+                    static_cast<std::uint32_t>(word)};
+        }
+        std::uint64_t pack() const {
+            return static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(squares)) << 32 | frames;
+        }
+        float rms() const {
+            return frames > 0 ? std::sqrt(squares / static_cast<float>(frames)) : 0.0f;
+        }
+    };
+
+    struct TruePeakMeter {
+        std::array<sdk::PolyphaseUpsampler, kNumChannels> upsamplers;
+
+        TruePeakMeter() {
+            for (auto& upsampler : upsamplers)
+                upsampler.prepare(4, 12);
+        }
+        float process(int channel, const float* samples, int numSamples) {
+            auto peak = 0.0f;
+            auto& upsampler = upsamplers[static_cast<std::size_t>(channel)];
+            for (auto i = 0; i < numSamples; ++i)
+                upsampler.processSample(samples[i],
+                                        [&peak](float y) { peak = std::max(peak, std::abs(y)); });
+            return peak;
+        }
+    };
+
+    void accumulate(int channel, float peak, float truePeak, float squares, int numSamples) {
+        const auto index = static_cast<std::size_t>(channel);
+        raise(peaks_[index], peak);
+        if (truePeakMeter_ != nullptr)
+            raise(truePeaks_[index], truePeak);
+        if (std::isfinite(squares))
+            addEnergy(energies_[index], squares, static_cast<std::uint32_t>(numSamples));
+    }
+
+    static void addEnergy(std::atomic<std::uint64_t>& slot, float squares, std::uint32_t frames) {
+        // A tap nobody reads halves its history here, so neither half of the word overflows.
+        constexpr std::uint32_t kMaxFrames = 1u << 24;
+
+        auto current = slot.load(std::memory_order_relaxed);
+        std::uint64_t next = 0;
+        do {
+            auto energy = Energy::unpack(current);
+            if (energy.frames > kMaxFrames)
+                energy = {energy.squares * 0.5f, energy.frames / 2};
+            next = Energy{energy.squares + squares, energy.frames + frames}.pack();
+        } while (!slot.compare_exchange_weak(current, next, std::memory_order_acq_rel,
+                                             std::memory_order_relaxed));
+    }
+
     /// Compare-and-swap rather than a plain store, because the reader may take
     /// the value between the load and the store and a store would then put back
     /// a peak that had already been reported.
-    void accumulate(int channel, float peak) {
-        auto& slot = peaks_[static_cast<std::size_t>(channel)];
+    static void raise(std::atomic<float>& slot, float peak) {
         auto current = slot.load(std::memory_order_relaxed);
         while (peak > current &&
                !slot.compare_exchange_weak(current, peak, std::memory_order_acq_rel,
@@ -129,6 +206,9 @@ class LevelTap {
     }
 
     std::array<std::atomic<float>, kNumChannels> peaks_{};
+    std::array<std::atomic<float>, kNumChannels> truePeaks_{};
+    std::array<std::atomic<std::uint64_t>, kNumChannels> energies_{};
+    std::unique_ptr<TruePeakMeter> truePeakMeter_;
 };
 
 }  // namespace magda::engine

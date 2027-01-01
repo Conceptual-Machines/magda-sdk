@@ -1,7 +1,8 @@
-#include <catch2/catch_approx.hpp>
-#include <catch2/catch_test_macros.hpp>
 #include <array>
 #include <atomic>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <thread>
 #include <vector>
 
@@ -309,4 +310,46 @@ TEST_CASE("A null or empty buffer view reads as zero channels", "[buffer-view]")
     const magda::ConstBufferView none(nullptr, 2, 8);
     CHECK(none.numChannels() == 0);
     CHECK(magda::ConstBufferView().numFrames() == 0);
+}
+
+TEST_CASE("A level tap reads RMS over every block since the last read", "[engine][tap]") {
+    LevelTap tap;
+    tap.write(Block({0.6f, -0.6f}, {0.0f, 0.0f}).view());
+    tap.write(
+        Block({0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}, {0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f}).view());
+
+    const auto levels = tap.read();
+    CHECK(levels.rms[0] == approx(0.3f));
+    CHECK(levels.rms[1] == approx(0.4f * std::sqrt(0.75f)));
+    CHECK(tap.read().rms[0] == 0.0f);
+}
+
+TEST_CASE("A level tap nobody reads keeps a sound RMS", "[engine][tap]") {
+    LevelTap tap;
+    const std::vector<float> block(1 << 20, 0.5f);
+    const std::array<const float*, 1> channels{block.data()};
+    for (int i = 0; i < 40; ++i)
+        tap.write(magda::ConstBufferView(channels.data(), 1, static_cast<int>(block.size())));
+    CHECK(tap.read().rms[0] == Catch::Approx(0.5f).epsilon(1e-3));
+}
+
+TEST_CASE("A level tap reads the peak between samples when asked to", "[engine][tap]") {
+    // A quarter-rate sine sampled 45 degrees off its crests: samples at 0.707, crests at 1.
+    std::vector<float> sine;
+    for (int i = 0; i < 256; ++i)
+        sine.push_back((i / 2) % 2 == 0 ? std::sqrt(0.5f) : -std::sqrt(0.5f));
+    const std::array<const float*, 2> channels{sine.data(), sine.data()};
+    const magda::ConstBufferView view(channels.data(), 2, static_cast<int>(sine.size()));
+
+    LevelTap plain;
+    plain.write(view);
+    CHECK(plain.read().truePeak[0] == 0.0f);
+
+    LevelTap tap;
+    tap.measureTruePeak();
+    tap.write(view);
+    const auto levels = tap.read();
+    CHECK(levels.peak[0] == approx(std::sqrt(0.5f)));
+    CHECK(levels.truePeak[0] > 0.95f);
+    CHECK(levels.truePeak[0] < 1.1f);
 }
