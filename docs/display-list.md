@@ -38,8 +38,8 @@ multiplied).
 | `text` | `FFE0E0E0` | Primary text. |
 | `textDim` | `FF909090` | Secondary text, scales. |
 | `accent` | `FF5B9BD5` | Selection and focus. |
-| `meterLow` | `FF55AA55` | Level below -12 dB. |
-| `meterMid` | `FFAAAA55` | Level from -12 to 0 dB. |
+| `meterLow` | `FF55AA55` | Level below -6 dB. |
+| `meterMid` | `FFAAAA55` | Level from -6 to 0 dB. |
 | `meterHigh` | `FFAA5555` | Level above 0 dB. |
 | `meterClip` | `FFFF3B3B` | A clip latch. |
 | `textBright` | `FFFFFFFF` | High-contrast marks: grid lines at low alpha, selection rings. |

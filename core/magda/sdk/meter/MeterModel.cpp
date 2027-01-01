@@ -29,13 +29,20 @@ float MeterScale::positionToDb(float position) const {
 
 bool MeterBallistics::follow(float& displayGain, float targetGain, float elapsedMs) const {
     const float previous = displayGain;
-    const float coefficientAt60Hz = targetGain > displayGain ? attackAt60Hz : releaseAt60Hz;
-    const float coefficient =
-        1.0f - std::pow(1.0f - coefficientAt60Hz, std::max(0.0f, elapsedMs) / kNominalFrameMs);
-    displayGain += (targetGain - displayGain) * coefficient;
+    const float fallDb = fallDbPerSecond * std::max(0.0f, elapsedMs) / 1000.0f;
+    displayGain = std::max(targetGain, displayGain * std::pow(10.0f, -fallDb / 20.0f));
     if (displayGain < silenceGain)
         displayGain = 0.0f;
-    return std::abs(displayGain - previous) > 0.0001f;
+    return displayGain != previous;
+}
+
+bool MeterBallistics::followRms(float& displayRms, float targetRms, float elapsedMs) const {
+    const float previous = displayRms;
+    const float coefficient = 1.0f - std::exp(-std::max(0.0f, elapsedMs) / rmsTimeConstantMs);
+    displayRms += (targetRms - displayRms) * coefficient;
+    if (displayRms < silenceGain)
+        displayRms = 0.0f;
+    return std::abs(displayRms - previous) > 0.0001f;
 }
 
 MeterModel::MeterModel(int numChannels, MeterBallistics ballistics, MeterScale scale)
@@ -67,20 +74,34 @@ void MeterModel::setTargets(std::span<const float> gains) {
 
 void MeterModel::setTargets(const engine::LevelTap::Levels& levels) {
     setTargets(std::span<const float>(levels.peak));
+
+    hasRms_ = true;
+    emptyReading_ = levels.loudest() <= 0.0f;
+    if (emptyReading_)
+        return;
+
+    emptyMs_ = 0.0f;
+    for (std::size_t i = 0; i < channels_.size(); ++i)
+        channels_[i].targetRms = std::clamp(levels.rms[i], 0.0f, ballistics_.maxGain);
 }
 
 bool MeterModel::advance(float elapsedMs) {
     elapsedMs = std::max(0.0f, elapsedMs);
     bool changed = false;
 
+    if (emptyReading_ && (emptyMs_ += elapsedMs) >= ballistics_.rmsGapMs)
+        for (auto& channel : channels_)
+            channel.targetRms = 0.0f;
+
     for (int i = 0; i < numChannels_; ++i) {
         auto& channel = channels_[static_cast<std::size_t>(i)];
 
         changed |= ballistics_.follow(channel.displayGain, channel.targetGain, elapsedMs);
+        changed |= ballistics_.followRms(channel.displayRms, channel.targetRms, elapsedMs);
 
         const float previousPeak = channel.peakDb;
         const float targetDb = scale_.gainToDb(channel.targetGain);
-        if (targetDb > channel.peakDb) {
+        if (targetDb >= channel.peakDb) {
             channel.peakDb = targetDb;
             channel.holdMs = ballistics_.peakHoldMs;
         } else if (channel.holdMs > 0.0f) {
@@ -89,6 +110,8 @@ bool MeterModel::advance(float elapsedMs) {
             channel.peakDb =
                 std::max(scale_.minDb, channel.peakDb - ballistics_.peakDecayDbPerMs * elapsedMs);
         }
+        // The line falls faster than the level, and stops on it.
+        channel.peakDb = std::max(channel.peakDb, scale_.gainToDb(channel.displayGain));
         changed |= std::abs(channel.peakDb - previousPeak) > 0.01f;
     }
     return changed;
@@ -97,7 +120,8 @@ bool MeterModel::advance(float elapsedMs) {
 bool MeterModel::isIdle() const {
     for (int i = 0; i < numChannels_; ++i) {
         const auto& channel = channels_[static_cast<std::size_t>(i)];
-        if (channel.displayGain >= ballistics_.silenceGain || channel.peakDb > scale_.minDb)
+        if (channel.displayGain >= ballistics_.silenceGain ||
+            channel.displayRms >= ballistics_.silenceGain || channel.peakDb > scale_.minDb)
             return false;
     }
     return true;

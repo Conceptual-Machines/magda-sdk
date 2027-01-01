@@ -33,11 +33,31 @@ TEST_CASE("MeterScale maps dB along the power curve and back", "[meter]") {
         CHECK(scale.positionToDb(scale.dbToPosition(db)) == Catch::Approx(db).margin(1e-4));
 }
 
-TEST_CASE("One 60 Hz frame of attack moves 90% of the way", "[meter]") {
+TEST_CASE("The level rises at once and falls 20 dB in 1.7 s", "[meter]") {
     MeterModel meter;
     setBoth(meter, 0.5f);
     CHECK(meter.advance(kFrameMs));
-    CHECK(meter.channel(0).displayGain == Catch::Approx(0.45f));
+    CHECK(meter.channel(0).displayGain == Catch::Approx(0.5f));
+
+    setBoth(meter, 0.0f);
+    const auto levelDb = [&] { return meter.scale().gainToDb(meter.channel(0).displayGain); };
+    const float startDb = levelDb();
+    meter.advance(1700.0f);
+    CHECK(levelDb() == Catch::Approx(startDb - 20.0f));
+    meter.advance(1700.0f);
+    CHECK(levelDb() == Catch::Approx(startDb - 40.0f));
+}
+
+TEST_CASE("Every frame of a fall reports a move, down to silence", "[meter]") {
+    const MeterBallistics ballistics;
+    float gain = 1.0f;
+    int frames = 0;
+    while (gain > 0.0f && frames < 1000) {
+        REQUIRE(ballistics.follow(gain, 0.0f, kFrameMs));
+        ++frames;
+    }
+    CHECK(frames * kFrameMs == Catch::Approx(5100.0f).margin(2.0f * kFrameMs));
+    CHECK_FALSE(ballistics.follow(gain, 0.0f, kFrameMs));
 }
 
 TEST_CASE("Ballistics depend on elapsed time, not on how it is split", "[meter]") {
@@ -61,16 +81,19 @@ TEST_CASE("A peak holds, then decays to the floor", "[meter]") {
     MeterModel meter;
     setBoth(meter, 1.0f);
     CHECK(meter.channel(0).peakDb == Catch::Approx(0.0f).margin(1e-6));
+    meter.advance(5000.0f);  // the hold starts when the level drops, not when it arrived
     setBoth(meter, 0.0f);
 
     meter.advance(1400.0f);
     CHECK(meter.channel(0).peakDb == Catch::Approx(0.0f).margin(1e-6));
     meter.advance(100.0f);  // the hold runs out
     CHECK(meter.channel(0).peakDb == Catch::Approx(0.0f).margin(1e-6));
-    meter.advance(100.0f);
-    CHECK(meter.channel(0).peakDb == Catch::Approx(-0.8f * 6.0f));
+    // The line falls faster than the level, so it lands on it and the two go down together.
+    meter.advance(1000.0f);
+    CHECK(meter.channel(0).peakDb ==
+          Catch::Approx(meter.scale().gainToDb(meter.channel(0).displayGain)));
 
-    for (int i = 0; i < 200 && !meter.isIdle(); ++i)
+    for (int i = 0; i < 400 && !meter.isIdle(); ++i)
         meter.advance(kFrameMs);
     CHECK(meter.isIdle());
     CHECK(meter.channel(0).peakDb == meter.scale().minDb);
@@ -109,6 +132,41 @@ TEST_CASE("A LevelTap read feeds the model", "[meter]") {
     meter.setTargets(levels);
     CHECK(meter.channel(0).targetGain == 0.25f);
     CHECK(meter.channel(1).targetGain == 0.5f);
+}
+
+TEST_CASE("RMS moves 99% of a step in 300 ms", "[meter]") {
+    magda::engine::LevelTap::Levels levels;
+    levels.peak = {0.5f, 0.5f};
+    levels.rms = {0.3f, 0.1f};
+    MeterModel meter;
+    CHECK_FALSE(meter.hasRms());
+    meter.setTargets(levels);
+    CHECK(meter.hasRms());
+    for (int i = 0; i < 18; ++i)
+        meter.advance(kFrameMs);
+    CHECK(meter.channel(0).displayRms == Catch::Approx(0.3f).epsilon(0.011));
+    CHECK(meter.channel(1).displayRms == Catch::Approx(0.1f).epsilon(0.011));
+}
+
+TEST_CASE("A gap between blocks does not dip the RMS, and silence does", "[meter]") {
+    magda::engine::LevelTap::Levels levels;
+    levels.peak = {0.5f, 0.5f};
+    levels.rms = {0.3f, 0.3f};
+    MeterModel meter;
+    meter.setTargets(levels);
+    meter.advance(1000.0f);
+
+    meter.setTargets(magda::engine::LevelTap::Levels{});
+    meter.advance(50.0f);
+    CHECK(meter.channel(0).displayRms == Catch::Approx(0.3f));
+    meter.setTargets(levels);
+    meter.advance(60.0f);
+    meter.setTargets(magda::engine::LevelTap::Levels{});
+    meter.advance(60.0f);
+    CHECK(meter.channel(0).displayRms == Catch::Approx(0.3f));
+
+    meter.advance(1000.0f);
+    CHECK(meter.channel(0).displayRms == 0.0f);
 }
 
 TEST_CASE("The zero-dB anchor pins 0 dB to the requested y", "[meter]") {

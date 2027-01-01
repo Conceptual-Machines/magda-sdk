@@ -51,16 +51,31 @@ inline std::vector<Case> casesOf(const detail::JsonValue& root) {
     return cases;
 }
 
+/// A step's levels, peak only or with the RMS a LevelTap reads.
+inline void feed(const detail::JsonValue& step, MeterModel& meter) {
+    const auto* levels = step.member("levels");
+    if (levels == nullptr)
+        return;
+    std::vector<float> gains;
+    for (const auto& level : levels->array)
+        gains.push_back(numberOf(&level, 0.0f));
+
+    const auto* rms = step.member("rms");
+    if (rms == nullptr || rms->array.size() != 2 || gains.size() != 2) {
+        meter.setTargets(gains);
+        return;
+    }
+    engine::LevelTap::Levels reading;
+    reading.peak = {gains[0], gains[1]};
+    reading.rms = {numberOf(&rms->array[0], 0.0f), numberOf(&rms->array[1], 0.0f)};
+    meter.setTargets(reading);
+}
+
 /// Plays the case's steps into @p meter, then paints the final frame.
 inline display::DisplayList run(const Case& c, MeterModel& meter) {
     if (c.steps != nullptr) {
         for (const auto& step : c.steps->array) {
-            if (const auto* levels = step.member("levels")) {
-                std::vector<float> gains;
-                for (const auto& level : levels->array)
-                    gains.push_back(numberOf(&level, 0.0f));
-                meter.setTargets(gains);
-            }
+            feed(step, meter);
             if (const auto* advance = step.member("advanceMs")) {
                 const auto repeat = static_cast<int>(numberOf(step.member("repeat"), 1.0f));
                 for (int i = 0; i < repeat; ++i)
